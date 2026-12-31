@@ -17,13 +17,14 @@ import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** Real adapter over the pinned upstream llama.cpp Android binding. */
 class LlamaCppModelEngine(context: Context) {
     private val appContext = context.applicationContext
     private val inference: InferenceEngine = AiChat.getInferenceEngine(appContext)
     private var retainedDescriptor: ParcelFileDescriptor? = null
-    private var importedModelFile: File? = null
 
     @Volatile
     var isLoaded: Boolean = false
@@ -33,6 +34,10 @@ class LlamaCppModelEngine(context: Context) {
         unloadInternal()
         val opened = appContext.contentResolver.openFileDescriptor(uri, "r")
             ?: throw IOException("اندروید نتوانست فایل مدل را باز کند.")
+        if (opened.statSize == 0L) {
+            opened.close()
+            throw IOException("فایل مدل خالی است؛ یک فایل GGUF معتبر انتخاب کن.")
+        }
 
         val modelPath = try {
             val size = opened.statSize
@@ -106,7 +111,6 @@ class LlamaCppModelEngine(context: Context) {
         }
         retainedDescriptor?.close()
         retainedDescriptor = null
-        importedModelFile = null
     }
 
     private fun importToPrivateStorage(uri: Uri, knownSize: Long): String {
@@ -121,10 +125,6 @@ class LlamaCppModelEngine(context: Context) {
             if (it.endsWith(".gguf", ignoreCase = true)) it else "qwen-model.gguf"
         }
         val target = File(directory, safeName)
-        if (target.exists() && (knownSize <= 0L || target.length() == knownSize)) {
-            importedModelFile = target
-            return target.absolutePath
-        }
         val temporary = File(directory, "$safeName.part")
         appContext.contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(temporary).use { output ->
@@ -141,12 +141,13 @@ class LlamaCppModelEngine(context: Context) {
             temporary.delete()
             throw IOException("حجم فایل واردشده با اندازهٔ اصلی برابر نیست؛ فایل ناقص است.")
         }
-        if (target.exists()) target.delete()
-        if (!temporary.renameTo(target)) {
+        try {
+            // Replace atomically where supported; never reuse a same-sized but different GGUF.
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (error: Throwable) {
             temporary.delete()
-            throw IOException("ذخیرهٔ مدل در حافظهٔ خصوصی برنامه ناموفق بود.")
+            throw IOException("ذخیرهٔ امن مدل در حافظهٔ خصوصی برنامه ناموفق بود: ${error.message}")
         }
-        importedModelFile = target
         return target.absolutePath
     }
 }
