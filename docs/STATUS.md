@@ -1,30 +1,48 @@
-# Build status — 0.2.0-studio source snapshot
+# وضعیت مهندسی — Qwen Offline AI Studio
 
-| Item | Status |
+این فایل وضعیت کد را از ادعاهای تأییدنشده جدا می‌کند. «پیاده‌سازی‌شده در منبع» به‌تنهایی به معنی آزمون موفق روی دستگاه واقعی نیست.
+
+## وضعیت فعلی
+
+| بخش | وضعیت قابل تأیید از کد |
 |---|---|
-| Persian-first dark dashboard and navigation | Implemented in source |
-| APK Builder Studio module selector | UI implemented; selection is not yet wired to dynamic Gradle variants |
-| Debug/Release profile selector | UI implemented; current CI workflow builds Debug only; release signing not configured |
-| 15 official resource links | Implemented in source |
-| GGUF model picker | Implemented in source |
-| Optional mmproj picker | Implemented in source; vision runtime not wired |
-| Smart-board freehand drawing | Implemented in source |
-| Undo / clear / color / brush-size controls | Implemented in source |
-| Animation preview and timeline prototype | UI prototype only; no video/GIF renderer |
-| Workspace folder picker | Implemented in source |
-| Persistent project indexing / code editor | Not implemented |
-| Device profile and read-only telemetry | Implemented in source |
-| Speed / Context / CPU thread / Batch settings | Implemented in source; speed remains a target until benchmark integration |
-| Adaptive hardware benchmark and backend probing | Not implemented |
-| Native llama.cpp inference | Not implemented |
-| GitHub Actions debug APK workflow | Added; not executed from this session |
-| XML / catalog / pure Kotlin governor checks | PASS |
-| MainActivity Kotlin syntax parse | No syntax errors found; Android/Compose symbols not resolved locally |
-| Local Gradle Android build | NOT RUN: Gradle and Android SDK are unavailable in the active environment |
-| GitHub push | BLOCKED: remote repository has no initial commit or branch refs; creating its first commit on the default branch would violate the existing instruction not to touch `main` |
+| رابط فارسی Jetpack Compose و ناوبری اصلی | پیاده‌سازی‌شده در منبع |
+| اتصال بومی llama.cpp Android | آداپتور Kotlin/JNI و دریافت نسخهٔ pin‌شده در زمان CI موجود است؛ آزمون دستگاه هنوز لازم است |
+| انتخاب مدل GGUF | انتخاب‌گر SAF موجود است؛ مسیر descriptor مستقیم و واردکردن جایگزین در کد وجود دارد |
+| بارگذاری، تولید توکنی و بنچمارک | مسیر API در منبع موجود است؛ عملکرد واقعی و پایداری باید روی دستگاه سنجیده شود |
+| کنترل Context، CPU threads و Batch | API پیکربندی پیش از بارگذاری در اسکریپت runtime و آداپتور وجود دارد |
+| تشخیص سخت‌افزار و محافظ منابع | اطلاعات RAM، دما، باتری و تعداد پردازنده خوانده می‌شود؛ governor دارای آزمون واحد است |
+| حافظهٔ درسی محلی | SQLite FTS4، قطعه‌بندی، جست‌وجو و بازیابی برای RAG در منبع وجود دارد |
+| استخراج متن سند | مسیرهای PDF متنی، DOCX، PPTX، XLSX، EPUB و قالب‌های متنی در منبع وجود دارند |
+| تختهٔ سفید | رسم آزاد، رنگ، ضخامت قلم، Undo و پاک‌کردن در UI موجود است؛ وضعیت فعلی فقط حافظه‌ای و تک‌صفحه‌ای است |
+| ذخیرهٔ پایدار تخته، صفحات و لایه‌ها | پیاده‌سازی نشده |
+| انتخاب، Lasso، اشکال، متن، جدول و تصویر در تخته | پیاده‌سازی نشده |
+| خروجی واقعی PNG/PDF از تخته | پیاده‌سازی نشده |
+| اتصال تخته به بینایی Qwen و mmproj | انتخاب فایل جانبی وجود دارد؛ مسیر multimodal هنوز متصل نیست |
+| OCR، ASR و پردازش ویدئو | پیاده‌سازی نشده |
+| خروجی واقعی GIF/MP4 | Timeline فعلاً نمونهٔ UI است؛ renderer وجود ندارد |
+| ایندکس ساختاری workspace و ویرایشگر کد | پیاده‌سازی نشده |
+| امضای Release | پیکربندی نشده |
 
-## Remote repository observation
+## ساخت و CI
 
-`Boysam2/Qwen-Offline-AI` was readable but empty when inspected. It is currently **public**, not private. No files have been pushed. The GitHub connector cannot change repository visibility. Do not publish this source to the current public remote unless the owner explicitly confirms that visibility is intended.
+- مخزن: `Boysam2/Qwen-Offline-AI`
+- شاخهٔ اصلی: `main`
+- آخرین اصلاح ثبت‌شده: غیرفعال‌کردن R8 و کوچک‌سازی منابع فقط برای Debug، برای جداکردن ساخت APK آزمایشی از خطای کلاس اختیاری JPEG 2000 در PDFBox.
+- Release همچنان کوچک‌سازی دارد و تا تعیین تکلیف وابستگی JPEG 2000، اعتبارسنجی جداگانه می‌خواهد.
+- اجرای CI برای commit فعلی باید نتیجهٔ نهایی‌اش بررسی شود؛ تا وقتی workflow موفق و Artifact موجود نباشد، APK ساخته‌شده اعلام نمی‌شود.
+- آزمون‌های واحد governor در منبع وجود دارند؛ اجرای موفق آن‌ها در CI باید جداگانه تأیید شود.
 
-Do not promote this snapshot as a finished or tested APK until the native runtime and device acceptance tests pass.
+## معیارهای پذیرش بعدی
+
+1. CI ساخت Debug APK و بارگذاری Artifact را با موفقیت تمام کند.
+2. APK روی دستگاه ARM64 نصب و اجرا شود.
+3. مدل هدف `Qwen3.5-4B-Q4_K_M.gguf` از مسیر انتخاب فایل بارگذاری شود.
+4. تولید پاسخ استریم و بنچمارک حداقل سه بار روی دستگاه انجام شود.
+5. unload، کمبود حافظه، محدودیت حرارتی و بازیابی پس از خطا آزمایش شوند.
+6. تختهٔ سفید دارای ذخیرهٔ پایدار، چندصفحه‌ای، لایه‌ها و خروجی واقعی شود.
+7. قابلیت‌های multimodal، OCR، ASR و ویدئو فقط پس از آزمون واقعی PASS اعلام شوند.
+
+## محدودیت‌ها و حریم خصوصی
+
+مدل در APK بسته‌بندی نمی‌شود. مسیر فعلی بر اجرای محلی و فایل‌هایی متکی است که کاربر خودش انتخاب می‌کند. در Manifest فعلی مجوز عمومی برای خواندن کل حافظهٔ دستگاه درخواست نشده است. انتخاب `mmproj` به‌تنهایی به معنی فعال‌شدن بینایی نیست.
