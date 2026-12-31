@@ -2,23 +2,153 @@ package dev.qwenoffline.ai
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.os.StatFs
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import com.arm.aichat.AiChat
+import com.arm.aichat.InferenceEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 
-interface ModelEngine {
-    val engineName: String
-    suspend fun load(context: Context, modelUri: Uri): EngineResult
-    fun generate(prompt: String): Flow<String>
-    suspend fun unload()
+/** Real adapter over the pinned upstream llama.cpp Android binding. */
+class LlamaCppModelEngine(context: Context) {
+    private val appContext = context.applicationContext
+    private val inference: InferenceEngine = AiChat.getInferenceEngine(appContext)
+    private var retainedDescriptor: ParcelFileDescriptor? = null
+    private var importedModelFile: File? = null
+
+    @Volatile
+    var isLoaded: Boolean = false
+        private set
+
+    suspend fun load(uri: Uri, tuning: EffectiveTuning): EngineResult = withContext(Dispatchers.IO) {
+        unloadInternal()
+        val opened = appContext.contentResolver.openFileDescriptor(uri, "r")
+            ?: throw IOException("اندروید نتوانست فایل مدل را باز کند.")
+
+        val modelPath = try {
+            val size = opened.statSize
+            val seekable = size > 0L && runCatching {
+                Os.lseek(opened.fileDescriptor, 0L, OsConstants.SEEK_CUR)
+                Os.lseek(opened.fileDescriptor, 0L, OsConstants.SEEK_SET)
+            }.isSuccess
+
+            if (seekable) {
+                retainedDescriptor = opened
+                "/proc/self/fd/${opened.fd}"
+            } else {
+                opened.close()
+                importToPrivateStorage(uri, size)
+            }
+        } catch (error: Throwable) {
+            runCatching { opened.close() }
+            throw error
+        }
+
+        try {
+            val initialState = withTimeout(180_000L) {
+                inference.state.first {
+                    it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error
+                }
+            }
+            if (initialState is InferenceEngine.State.Error) throw initialState.exception
+
+            inference.configure(
+                contextTokens = tuning.tuning.contextTokens,
+                cpuThreads = tuning.tuning.cpuThreads,
+                batchSize = tuning.tuning.batchSize
+            )
+            inference.loadModel(modelPath)
+            inference.setSystemPrompt(
+                "تو Qwen، دستیار آفلاین فارسی در یک دستگاه اندرویدی هستی. " +
+                    "پاسخ‌ها دقیق، آموزشی و ساختارمند باشند. اگر متن بازیابی‌شده از کتابخانهٔ محلی ارائه شد، " +
+                    "آن را منبع احتمالی بدان، نام سند را ذکر کن و در صورت نبود شواهد حدس نزن."
+            )
+            isLoaded = true
+            EngineResult(
+                loaded = true,
+                message = "مدل با llama.cpp بارگذاری شد · Context ${tuning.tuning.contextTokens} · " +
+                    "${tuning.tuning.cpuThreads} thread · Batch ${tuning.tuning.batchSize}"
+            )
+        } catch (error: Throwable) {
+            runCatching { inference.cleanUp() }
+            retainedDescriptor?.close()
+            retainedDescriptor = null
+            throw error
+        }
+    }
+
+    fun generate(prompt: String): Flow<String> {
+        check(isLoaded) { "ابتدا مدل را بارگذاری کن." }
+        return inference.sendUserPrompt(prompt, predictLength = 1024)
+    }
+
+    suspend fun benchmark(promptTokens: Int = 256, generatedTokens: Int = 96): String =
+        withContext(Dispatchers.IO) {
+            check(isLoaded) { "ابتدا مدل را بارگذاری کن." }
+            inference.bench(pp = promptTokens, tg = generatedTokens, pl = 1, nr = 3)
+        }
+
+    suspend fun unload() = withContext(Dispatchers.IO) { unloadInternal() }
+
+    private suspend fun unloadInternal() {
+        if (isLoaded) {
+            runCatching { inference.cleanUp() }
+            isLoaded = false
+        }
+        retainedDescriptor?.close()
+        retainedDescriptor = null
+        importedModelFile = null
+    }
+
+    private fun importToPrivateStorage(uri: Uri, knownSize: Long): String {
+        val directory = File(appContext.filesDir, "models").apply { mkdirs() }
+        val available = StatFs(directory.absolutePath).availableBytes
+        val reserve = 256L * 1024L * 1024L
+        if (knownSize > 0 && available < knownSize + reserve) {
+            throw IOException("فضای آزاد برای واردکردن مدل کافی نیست؛ فایل حدود ${(knownSize / 1_000_000_000.0).toInt()} گیگابایت است.")
+        }
+        val rawName = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "qwen-model.gguf"
+        val safeName = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_").let {
+            if (it.endsWith(".gguf", ignoreCase = true)) it else "qwen-model.gguf"
+        }
+        val target = File(directory, safeName)
+        if (target.exists() && (knownSize <= 0L || target.length() == knownSize)) {
+            importedModelFile = target
+            return target.absolutePath
+        }
+        val temporary = File(directory, "$safeName.part")
+        appContext.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(temporary).use { output ->
+                val buffer = ByteArray(1024 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                }
+                output.fd.sync()
+            }
+        } ?: throw IOException("جریان فایل مدل قابل خواندن نیست.")
+        if (knownSize > 0L && temporary.length() != knownSize) {
+            temporary.delete()
+            throw IOException("حجم فایل واردشده با اندازهٔ اصلی برابر نیست؛ فایل ناقص است.")
+        }
+        if (target.exists()) target.delete()
+        if (!temporary.renameTo(target)) {
+            temporary.delete()
+            throw IOException("ذخیرهٔ مدل در حافظهٔ خصوصی برنامه ناموفق بود.")
+        }
+        importedModelFile = target
+        return target.absolutePath
+    }
 }
 
 data class EngineResult(val loaded: Boolean, val message: String)
-
-/** Explicit placeholder: never pretends that model inference is available. */
-class RuntimeNotIntegratedEngine : ModelEngine {
-    override val engineName = "llama.cpp — integration pending"
-    override suspend fun load(context: Context, modelUri: Uri) = EngineResult(false, "موتور Native هنوز متصل نشده است.")
-    override fun generate(prompt: String): Flow<String> = kotlinx.coroutines.flow.flow {
-        throw IllegalStateException("No inference backend is connected")
-    }
-    override suspend fun unload() = Unit
-}
