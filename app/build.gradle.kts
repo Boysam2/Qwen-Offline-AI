@@ -21,10 +21,10 @@ android {
 
     buildTypes {
         debug {
-            // Keep the debug build installable while shrinking unused Kotlin/Compose code.
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Debug builds should remain easy to install and diagnose.
+            // R8 and resource shrinking stay enabled for release validation only.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
         release {
             isMinifyEnabled = true
