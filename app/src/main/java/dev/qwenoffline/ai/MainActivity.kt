@@ -47,6 +47,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -63,7 +64,7 @@ private enum class StudioScreen(val title: String) {
 
 private enum class StudioTab(val label: String) { BOARD("تخته"), MOTION("انیمیشن"), PROJECTS("پروژه‌ها") }
 
-private data class BoardStroke(val points: List<Offset>, val color: Color, val width: Float)
+internal data class BoardStroke(val points: List<Offset>, val color: Color, val width: Float)
 private data class ChatMessage(val id: Long, val isUser: Boolean, val text: String)
 
 private val Night = Color(0xFF090E1B)
@@ -91,7 +92,8 @@ private fun QwenOfflineStudio() {
     var chatInput by remember { mutableStateOf("") }
     var selectedColor by remember { mutableStateOf(Color(0xFF6D63E8)) }
     var brushWidth by remember { mutableFloatStateOf(5f) }
-    var strokes by remember { mutableStateOf(emptyList<BoardStroke>()) }
+    val boardPersistence = remember { BoardPersistence(context) }
+    var strokes by remember { mutableStateOf(boardPersistence.load()) }
     var activePoints by remember { mutableStateOf(emptyList<Offset>()) }
     var animationPlaying by remember { mutableStateOf(false) }
     var projectNote by remember { mutableStateOf("") }
@@ -113,6 +115,12 @@ private fun QwenOfflineStudio() {
     var vaultResults by remember { mutableStateOf<List<VaultChunk>>(emptyList()) }
 
     LaunchedEffect(Unit) { vaultDocuments = vault.listDocuments() }
+
+    // Debounced local autosave: persist completed strokes without blocking the UI thread.
+    LaunchedEffect(strokes) {
+        delay(350)
+        withContext(Dispatchers.IO) { boardPersistence.save(strokes) }
+    }
 
     val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
