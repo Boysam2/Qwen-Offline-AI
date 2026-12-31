@@ -21,12 +21,15 @@ android {
 
     buildTypes {
         debug {
-            // Keep the debug build installable while shrinking unused Kotlin/Compose code.
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Debug builds prioritize reliable installation and diagnostics.
+            // PDFBox references an optional JPEG 2000 decoder that is not packaged;
+            // keep R8/resource shrinking disabled here rather than hiding the missing class.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
         release {
+            // Keep shrinking enabled for release, but validate PDFBox's optional
+            // JPEG 2000 dependency before treating a release build as production-ready.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
