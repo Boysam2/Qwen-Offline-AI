@@ -94,9 +94,8 @@ private fun QwenOfflineStudio() {
     var brushWidth by remember { mutableFloatStateOf(5f) }
     val boardPersistence = remember { BoardPersistence(context) }
     var strokes by remember { mutableStateOf(boardPersistence.load()) }
-    // Keep bounded immutable snapshots so Undo/Redo never mutates the saved document in place.
-    var undoHistory by remember { mutableStateOf<List<List<BoardStroke>>>(emptyList()) }
-    var redoHistory by remember { mutableStateOf<List<List<BoardStroke>>>(emptyList()) }
+    // Immutable document snapshots are managed by a bounded, unit-tested history component.
+    val boardHistory = remember { BoardHistory<List<BoardStroke>>(capacity = 40) }
     var activePoints by remember { mutableStateOf(emptyList<Offset>()) }
     var animationPlaying by remember { mutableStateOf(false) }
     var projectNote by remember { mutableStateOf("") }
@@ -331,33 +330,23 @@ private fun QwenOfflineStudio() {
                     onActive = { activePoints = it },
                     onFinishStroke = { points ->
                         if (points.size > 1) {
-                            undoHistory = (undoHistory + listOf(strokes)).takeLast(40)
+                            boardHistory.record(strokes)
                             strokes = strokes + BoardStroke(points, selectedColor, brushWidth)
-                            redoHistory = emptyList()
                         }
                         activePoints = emptyList()
                     },
                     onUndo = {
-                        if (undoHistory.isNotEmpty()) {
-                            redoHistory = (redoHistory + listOf(strokes)).takeLast(40)
-                            strokes = undoHistory.last()
-                            undoHistory = undoHistory.dropLast(1)
-                        }
+                        boardHistory.undo(strokes)?.let { strokes = it }
                     },
                     onRedo = {
-                        if (redoHistory.isNotEmpty()) {
-                            undoHistory = (undoHistory + listOf(strokes)).takeLast(40)
-                            strokes = redoHistory.last()
-                            redoHistory = redoHistory.dropLast(1)
-                        }
+                        boardHistory.redo(strokes)?.let { strokes = it }
                     },
-                    canUndo = undoHistory.isNotEmpty(),
-                    canRedo = redoHistory.isNotEmpty(),
+                    canUndo = boardHistory.canUndo,
+                    canRedo = boardHistory.canRedo,
                     onClear = {
                         if (strokes.isNotEmpty()) {
-                            undoHistory = (undoHistory + listOf(strokes)).takeLast(40)
+                            boardHistory.record(strokes)
                             strokes = emptyList()
-                            redoHistory = emptyList()
                         }
                         activePoints = emptyList()
                     },
