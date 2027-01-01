@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
 import android.os.Build
+import android.provider.OpenableColumns
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -58,7 +59,17 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { QwenOfflineStudio() }
+        val diagnosticPrefs = getSharedPreferences("qwen_diagnostics", MODE_PRIVATE)
+        val previousCrash = diagnosticPrefs.getString("last_crash", "").orEmpty()
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            diagnosticPrefs.edit()
+                .putString("last_crash", error.stackTraceToString())
+                .putString("last_crash_thread", thread.name)
+                .commit()
+            previousHandler?.uncaughtException(thread, error)
+        }
+        setContent { QwenOfflineStudio(previousCrash) }
     }
 }
 
@@ -80,7 +91,7 @@ private val Muted = Color(0xFF9BAAC3)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun QwenOfflineStudio() {
+private fun QwenOfflineStudio(previousCrash: String) {
     val context = LocalContext.current
     var screen by remember { mutableStateOf(StudioScreen.HOME) }
     var studioTab by remember { mutableStateOf(StudioTab.BOARD) }
@@ -104,7 +115,7 @@ private fun QwenOfflineStudio() {
     var animationPlaying by remember { mutableStateOf(false) }
     var projectNote by remember { mutableStateOf("") }
     var modelStatus by remember { mutableStateOf("موتور محلی آمادهٔ راه‌اندازی است.") }
-    var lastErrorDetails by remember { mutableStateOf("") }
+    var lastErrorDetails by remember { mutableStateOf(previousCrash) }
     var showDiagnosticReport by remember { mutableStateOf(false) }
     var modelLoading by remember { mutableStateOf(false) }
     var modelReady by remember { mutableStateOf(false) }
@@ -195,13 +206,23 @@ private fun QwenOfflineStudio() {
         if (showDiagnosticReport) {
             val report = buildString {
                 appendLine("QWEN OFFLINE AI - DIAGNOSTIC REPORT")
-                appendLine("Version: 0.3.0-runtime")
+                appendLine("Version: 0.4.0-diagnostics")
+                appendLine("Engine state: " + engine.currentStateLabel())
                 appendLine("Android: " + Build.VERSION.RELEASE + " / SDK " + Build.VERSION.SDK_INT)
                 appendLine("Device: " + profile.manufacturer + " " + profile.model)
                 appendLine("ABI: " + profile.abi)
                 appendLine("RAM: " + profile.availableRamMb + " MB free / " + profile.totalRamMb + " MB total)
                 appendLine("Model: " + modelName)
                 appendLine("URI: " + (modelUri?.toString() ?: "not selected"))
+                val modelSize = modelUri?.let { selectedUri ->
+                    runCatching {
+                        context.contentResolver.query(selectedUri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getLong(0) else -1L
+                        } ?: -1L
+                    }.getOrDefault(-1L)
+                } ?: -1L
+                appendLine("Model size bytes: " + modelSize)
+                appendLine("Persisted previous crash: " + if (previousCrash.isBlank()) "no" else "yes")
                 appendLine("Loaded: " + modelReady + "; Loading: " + modelLoading)
                 appendLine("Status: " + modelStatus)
                 appendLine("Last exception:")
