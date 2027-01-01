@@ -94,6 +94,9 @@ private fun QwenOfflineStudio() {
     var brushWidth by remember { mutableFloatStateOf(5f) }
     val boardPersistence = remember { BoardPersistence(context) }
     var strokes by remember { mutableStateOf(boardPersistence.load()) }
+    // Keep bounded immutable snapshots so Undo/Redo never mutates the saved document in place.
+    var undoHistory by remember { mutableStateOf<List<List<BoardStroke>>>(emptyList()) }
+    var redoHistory by remember { mutableStateOf<List<List<BoardStroke>>>(emptyList()) }
     var activePoints by remember { mutableStateOf(emptyList<Offset>()) }
     var animationPlaying by remember { mutableStateOf(false) }
     var projectNote by remember { mutableStateOf("") }
@@ -330,8 +333,30 @@ private fun QwenOfflineStudio() {
                         if (points.size > 1) strokes = strokes + BoardStroke(points, selectedColor, brushWidth)
                         activePoints = emptyList()
                     },
-                    onUndo = { if (strokes.isNotEmpty()) strokes = strokes.dropLast(1) },
-                    onClear = { strokes = emptyList(); activePoints = emptyList() },
+                    onUndo = {
+                        if (undoHistory.isNotEmpty()) {
+                            redoHistory = (redoHistory + listOf(strokes)).takeLast(40)
+                            strokes = undoHistory.last()
+                            undoHistory = undoHistory.dropLast(1)
+                        }
+                    },
+                    onRedo = {
+                        if (redoHistory.isNotEmpty()) {
+                            undoHistory = (undoHistory + listOf(strokes)).takeLast(40)
+                            strokes = redoHistory.last()
+                            redoHistory = redoHistory.dropLast(1)
+                        }
+                    },
+                    canUndo = undoHistory.isNotEmpty(),
+                    canRedo = redoHistory.isNotEmpty(),
+                    onClear = {
+                        if (strokes.isNotEmpty()) {
+                            undoHistory = (undoHistory + listOf(strokes)).takeLast(40)
+                            strokes = emptyList()
+                            redoHistory = emptyList()
+                        }
+                        activePoints = emptyList()
+                    },
                     animationPlaying = animationPlaying,
                     onPlay = { animationPlaying = !animationPlaying },
                     workspaceName = workspaceName,
@@ -571,6 +596,9 @@ private fun StudioScreenContent(
     onActive: (List<Offset>) -> Unit,
     onFinishStroke: (List<Offset>) -> Unit,
     onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    canUndo: Boolean,
+    canRedo: Boolean,
     onClear: () -> Unit,
     animationPlaying: Boolean,
     onPlay: () -> Unit,
@@ -588,7 +616,7 @@ private fun StudioScreenContent(
         when (selectedTab) {
             StudioTab.BOARD -> BoardStudio(
                 strokes, activePoints, selectedColor, brushWidth,
-                onColor, onWidth, onActive, onFinishStroke, onUndo, onClear
+                onColor, onWidth, onActive, onFinishStroke, onUndo, onRedo, canUndo, canRedo, onClear
             )
             StudioTab.MOTION -> AnimationStudio(animationPlaying, onPlay)
             StudioTab.PROJECTS -> ProjectStudio(workspaceName, onWorkspace, projectNote, onProjectNote)
@@ -600,7 +628,8 @@ private fun StudioScreenContent(
 private fun BoardStudio(
     strokes: List<BoardStroke>, activePoints: List<Offset>, selectedColor: Color, brushWidth: Float,
     onColor: (Color) -> Unit, onWidth: (Float) -> Unit,
-    onActive: (List<Offset>) -> Unit, onFinishStroke: (List<Offset>) -> Unit, onUndo: () -> Unit, onClear: () -> Unit
+    onActive: (List<Offset>) -> Unit, onFinishStroke: (List<Offset>) -> Unit,
+    onUndo: () -> Unit, onRedo: () -> Unit, canUndo: Boolean, canRedo: Boolean, onClear: () -> Unit
 ) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -608,8 +637,9 @@ private fun BoardStudio(
                 Text("تختهٔ هوشمند", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text("بوم محلی · آمادهٔ اتصال به تحلیل Qwen", color = Muted, fontSize = 10.sp)
             }
-            IconButton(onClick = onUndo, enabled = strokes.isNotEmpty()) { Icon(Icons.Default.Undo, "Undo", tint = if (strokes.isNotEmpty()) Color.White else Muted) }
-            IconButton(onClick = onClear) { Icon(Icons.Default.DeleteOutline, "Clear", tint = Muted) }
+            IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Default.Undo, "بازگردانی", tint = if (canUndo) Color.White else Muted) }
+            IconButton(onClick = onRedo, enabled = canRedo) { Icon(Icons.Default.Redo, "انجام دوباره", tint = if (canRedo) Cyan else Muted) }
+            IconButton(onClick = onClear, enabled = strokes.isNotEmpty()) { Icon(Icons.Default.DeleteOutline, "پاک‌کردن تخته", tint = Muted) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             listOf(Color(0xFF6D63E8), Color(0xFF55D8E8), Color(0xFFFFB86B), Color(0xFFFF6B8A), Color.White).forEach { color ->
