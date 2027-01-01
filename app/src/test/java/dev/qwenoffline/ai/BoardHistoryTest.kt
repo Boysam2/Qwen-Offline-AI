@@ -17,6 +17,9 @@ class BoardHistoryTest {
         assertEquals(empty, history.undo(first))
         assertTrue(history.canRedo)
         assertEquals(first, history.redo(empty))
+
+        history.record(first)
+        assertEquals(first, history.undo(second))
         assertEquals(second, history.redo(first))
         assertFalse(history.canRedo)
     }
