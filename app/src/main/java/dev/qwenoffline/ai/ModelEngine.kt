@@ -9,10 +9,12 @@ import android.system.Os
 import android.system.OsConstants
 import com.arm.aichat.AiChat
 import com.arm.aichat.InferenceEngine
+import com.arm.aichat.UnsupportedArchitectureException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.FileOutputStream
@@ -29,6 +31,8 @@ class LlamaCppModelEngine(context: Context) {
     @Volatile
     var isLoaded: Boolean = false
         private set
+
+    fun currentStateLabel(): String = inference.state.value.javaClass.simpleName
 
     suspend fun load(uri: Uri, tuning: EffectiveTuning): EngineResult = withContext(Dispatchers.IO) {
         unloadInternal()
@@ -60,10 +64,14 @@ class LlamaCppModelEngine(context: Context) {
         }
 
         try {
-            val initialState = withTimeout(180_000L) {
-                inference.state.first {
-                    it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error
+            val initialState = try {
+                withTimeout(180_000L) {
+                    inference.state.first {
+                        it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error
+                    }
                 }
+            } catch (timeout: TimeoutCancellationException) {
+                throw IOException("راه‌اندازی موتور محلی بیش از ۱۸۰ ثانیه طول کشید. وضعیت موتور: ${inference.state.value.javaClass.simpleName}", timeout)
             }
             if (initialState is InferenceEngine.State.Error) throw initialState.exception
 
@@ -88,6 +96,9 @@ class LlamaCppModelEngine(context: Context) {
             runCatching { inference.cleanUp() }
             retainedDescriptor?.close()
             retainedDescriptor = null
+            if (error is UnsupportedArchitectureException) {
+                throw IOException("معماری این فایل GGUF توسط نسخهٔ فعلی موتور پشتیبانی نمی‌شود. گزارش کامل را کپی کن تا نسخهٔ مناسب موتور بررسی شود.", error)
+            }
             throw error
         }
     }
