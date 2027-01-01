@@ -27,14 +27,11 @@ class BoardHistoryTest {
     @Test fun newEditAfterUndoClearsRedoBranch() {
         val history = BoardHistory<List<String>>()
         val first = listOf("one")
-        val second = listOf("one", "two")
-
         history.record(emptyList())
         assertEquals(emptyList<String>(), history.undo(first))
         history.record(listOf("replacement"))
         assertFalse(history.canRedo)
         assertNull(history.redo(listOf("replacement", "next")))
-        assertEquals(second, listOf("one", "two"))
     }
 
     @Test fun historyIsBoundedToConfiguredCapacity() {
