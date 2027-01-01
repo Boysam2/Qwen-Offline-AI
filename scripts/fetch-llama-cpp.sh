@@ -87,6 +87,18 @@ method = '''    /** Apply conservative runtime settings before loading a model. 
 if method_anchor not in impl:
     raise SystemExit("Could not locate InferenceEngineImpl.loadModel implementation")
 impl = impl.replace(method_anchor, method + method_anchor, 1)
+init_old = '''            } catch (e: Exception) {
+                Log.e(TAG, "Failed to load native library", e)
+                throw e
+            }'''
+init_new = '''            } catch (e: Throwable) {
+                Log.e(TAG, "Failed to load native library", e)
+                val reported = if (e is Exception) e else RuntimeException("Native runtime initialization failed", e)
+                _state.value = InferenceEngine.State.Error(reported)
+            }'''
+if init_old not in impl:
+    raise SystemExit("Could not locate native initialization error handler")
+impl = impl.replace(init_old, init_new, 1)
 impl_path.write_text(impl)
 
 # Build only ARM64 to keep the target APK compact.
