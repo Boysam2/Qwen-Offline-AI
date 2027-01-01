@@ -1,6 +1,10 @@
 package dev.qwenoffline.ai
 
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
+import android.os.Build
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -100,6 +104,8 @@ private fun QwenOfflineStudio() {
     var animationPlaying by remember { mutableStateOf(false) }
     var projectNote by remember { mutableStateOf("") }
     var modelStatus by remember { mutableStateOf("موتور محلی آمادهٔ راه‌اندازی است.") }
+    var lastErrorDetails by remember { mutableStateOf("") }
+    var showDiagnosticReport by remember { mutableStateOf(false) }
     var modelLoading by remember { mutableStateOf(false) }
     var modelReady by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
@@ -186,6 +192,37 @@ private fun QwenOfflineStudio() {
             onSurfaceVariant = Muted
         )
     ) {
+        if (showDiagnosticReport) {
+            val report = buildString {
+                appendLine("QWEN OFFLINE AI - DIAGNOSTIC REPORT")
+                appendLine("Version: 0.3.0-runtime")
+                appendLine("Android: " + Build.VERSION.RELEASE + " / SDK " + Build.VERSION.SDK_INT)
+                appendLine("Device: " + profile.manufacturer + " " + profile.model)
+                appendLine("ABI: " + profile.abi)
+                appendLine("RAM: " + profile.availableRamMb + " MB free / " + profile.totalRamMb + " MB total)
+                appendLine("Model: " + modelName)
+                appendLine("URI: " + (modelUri?.toString() ?: "not selected"))
+                appendLine("Loaded: " + modelReady + "; Loading: " + modelLoading)
+                appendLine("Status: " + modelStatus)
+                appendLine("Last exception:")
+                appendLine(if (lastErrorDetails.isBlank()) "No captured exception" else lastErrorDetails)
+            }
+            AlertDialog(
+                onDismissRequest = { showDiagnosticReport = false },
+                title = { Text("گزارشگر حرفه‌ای خطا") },
+                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("گزارش فنی را کپی کن و برای بررسی بفرست.")
+                    Text(report, fontSize = 10.sp, color = Muted, maxLines = 14, overflow = TextOverflow.Ellipsis)
+                } },
+                confirmButton = { TextButton(onClick = {
+                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("Qwen diagnostic report", report))
+                    Toast.makeText(context, "گزارش کپی شد", Toast.LENGTH_LONG).show()
+                }) { Text("کپی گزارش") } },
+                dismissButton = { TextButton(onClick = { showDiagnosticReport = false }) { Text("بستن") } }
+            )
+        }
+
         Scaffold(
             containerColor = Night,
             topBar = {
@@ -197,6 +234,9 @@ private fun QwenOfflineStudio() {
                         }
                     },
                     actions = {
+                        IconButton(onClick = { showDiagnosticReport = true }) {
+                            Icon(Icons.Default.BugReport, contentDescription = "گزارش خطا", tint = if (lastErrorDetails.isBlank()) Cyan else Color(0xFFFF8B8B))
+                        }
                         IconButton(onClick = { profile = DeviceProfiler.read(context); screen = StudioScreen.DEVICE }) {
                             Icon(Icons.Default.Memory, contentDescription = "Device diagnostics", tint = Cyan)
                         }
@@ -260,6 +300,7 @@ private fun QwenOfflineStudio() {
                                     modelStatus = result.message
                                 } catch (error: Throwable) {
                                     modelReady = false
+                                    lastErrorDetails = error.stackTraceToString()
                                     modelStatus = "بارگذاری ناموفق: ${error.message ?: error.javaClass.simpleName}"
                                 } finally {
                                     modelLoading = false
