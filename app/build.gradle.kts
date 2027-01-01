@@ -13,8 +13,8 @@ android {
         applicationId = "dev.qwenoffline.ai"
         minSdk = 33
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0-runtime"
+        versionCode = 4
+        versionName = "0.4.0-diagnostics"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a") }
     }

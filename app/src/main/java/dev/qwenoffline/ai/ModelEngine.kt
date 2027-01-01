@@ -9,10 +9,12 @@ import android.system.Os
 import android.system.OsConstants
 import com.arm.aichat.AiChat
 import com.arm.aichat.InferenceEngine
+import com.arm.aichat.UnsupportedArchitectureException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.FileOutputStream
@@ -30,8 +32,11 @@ class LlamaCppModelEngine(context: Context) {
     var isLoaded: Boolean = false
         private set
 
+    fun currentStateLabel(): String = inference.state.value.javaClass.simpleName
+
     suspend fun load(uri: Uri, tuning: EffectiveTuning): EngineResult = withContext(Dispatchers.IO) {
         unloadInternal()
+        validateGgufHeader(uri)
         val opened = appContext.contentResolver.openFileDescriptor(uri, "r")
             ?: throw IOException("اندروید نتوانست فایل مدل را باز کند.")
         if (opened.statSize == 0L) {
@@ -59,10 +64,14 @@ class LlamaCppModelEngine(context: Context) {
         }
 
         try {
-            val initialState = withTimeout(180_000L) {
-                inference.state.first {
-                    it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error
+            val initialState = try {
+                withTimeout(180_000L) {
+                    inference.state.first {
+                        it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error
+                    }
                 }
+            } catch (timeout: TimeoutCancellationException) {
+                throw IOException("راه‌اندازی موتور محلی بیش از ۱۸۰ ثانیه طول کشید. وضعیت موتور: ${inference.state.value.javaClass.simpleName}", timeout)
             }
             if (initialState is InferenceEngine.State.Error) throw initialState.exception
 
@@ -87,6 +96,9 @@ class LlamaCppModelEngine(context: Context) {
             runCatching { inference.cleanUp() }
             retainedDescriptor?.close()
             retainedDescriptor = null
+            if (error is UnsupportedArchitectureException) {
+                throw IOException("معماری این فایل GGUF توسط نسخهٔ فعلی موتور پشتیبانی نمی‌شود. گزارش کامل را کپی کن تا نسخهٔ مناسب موتور بررسی شود.", error)
+            }
             throw error
         }
     }
@@ -113,6 +125,23 @@ class LlamaCppModelEngine(context: Context) {
         retainedDescriptor = null
     }
 
+    private fun validateGgufHeader(uri: Uri) {
+        val input = appContext.contentResolver.openInputStream(uri)
+            ?: throw IOException("اندروید نتوانست محتوای فایل مدل را بخواند.")
+        input.use { stream ->
+            val magic = ByteArray(4)
+            var offset = 0
+            while (offset < magic.size) {
+                val count = stream.read(magic, offset, magic.size - offset)
+                if (count < 0) throw IOException("فایل مدل ناقص است؛ سربرگ GGUF خوانده نشد.")
+                offset += count
+            }
+            if (magic[0] != 0x47.toByte() || magic[1] != 0x47.toByte() ||
+                magic[2] != 0x55.toByte() || magic[3] != 0x46.toByte()) {
+                throw IOException("فایل انتخاب‌شده GGUF معتبر نیست. فایل اصلی مدل با پسوند .gguf را انتخاب کن؛ فایل ZIP یا فایل ناقص قابل بارگذاری نیست.")
+            }
+        }
+    }
     private fun importToPrivateStorage(uri: Uri, knownSize: Long): String {
         val directory = File(appContext.filesDir, "models").apply { mkdirs() }
         val available = StatFs(directory.absolutePath).availableBytes

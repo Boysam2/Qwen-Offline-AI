@@ -1,6 +1,11 @@
 package dev.qwenoffline.ai
 
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
+import android.os.Build
+import android.provider.OpenableColumns
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -54,7 +59,17 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { QwenOfflineStudio() }
+        val diagnosticPrefs = getSharedPreferences("qwen_diagnostics", MODE_PRIVATE)
+        val previousCrash = diagnosticPrefs.getString("last_crash", "").orEmpty()
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            diagnosticPrefs.edit()
+                .putString("last_crash", error.stackTraceToString())
+                .putString("last_crash_thread", thread.name)
+                .commit()
+            previousHandler?.uncaughtException(thread, error)
+        }
+        setContent { QwenOfflineStudio(previousCrash) }
     }
 }
 
@@ -76,7 +91,7 @@ private val Muted = Color(0xFF9BAAC3)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun QwenOfflineStudio() {
+private fun QwenOfflineStudio(previousCrash: String) {
     val context = LocalContext.current
     var screen by remember { mutableStateOf(StudioScreen.HOME) }
     var studioTab by remember { mutableStateOf(StudioTab.BOARD) }
@@ -94,10 +109,14 @@ private fun QwenOfflineStudio() {
     var brushWidth by remember { mutableFloatStateOf(5f) }
     val boardPersistence = remember { BoardPersistence(context) }
     var strokes by remember { mutableStateOf(boardPersistence.load()) }
+    // Immutable document snapshots are managed by a bounded, unit-tested history component.
+    val boardHistory = remember { BoardHistory<List<BoardStroke>>(capacity = 40) }
     var activePoints by remember { mutableStateOf(emptyList<Offset>()) }
     var animationPlaying by remember { mutableStateOf(false) }
     var projectNote by remember { mutableStateOf("") }
     var modelStatus by remember { mutableStateOf("موتور محلی آمادهٔ راه‌اندازی است.") }
+    var lastErrorDetails by remember { mutableStateOf(previousCrash) }
+    var showDiagnosticReport by remember { mutableStateOf(false) }
     var modelLoading by remember { mutableStateOf(false) }
     var modelReady by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
@@ -184,6 +203,47 @@ private fun QwenOfflineStudio() {
             onSurfaceVariant = Muted
         )
     ) {
+        if (showDiagnosticReport) {
+            val report = buildString {
+                appendLine("QWEN OFFLINE AI - DIAGNOSTIC REPORT")
+                appendLine("Version: 0.4.0-diagnostics")
+                appendLine("Engine state: " + engine.currentStateLabel())
+                appendLine("Android: " + Build.VERSION.RELEASE + " / SDK " + Build.VERSION.SDK_INT)
+                appendLine("Device: " + profile.manufacturer + " " + profile.model)
+                appendLine("ABI: " + profile.abi)
+                appendLine("RAM: " + profile.availableRamMb + " MB free / " + profile.totalRamMb + " MB total)
+                appendLine("Model: " + modelName)
+                appendLine("URI: " + (modelUri?.toString() ?: "not selected"))
+                val modelSize = modelUri?.let { selectedUri ->
+                    runCatching {
+                        context.contentResolver.query(selectedUri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getLong(0) else -1L
+                        } ?: -1L
+                    }.getOrDefault(-1L)
+                } ?: -1L
+                appendLine("Model size bytes: " + modelSize)
+                appendLine("Persisted previous crash: " + if (previousCrash.isBlank()) "no" else "yes")
+                appendLine("Loaded: " + modelReady + "; Loading: " + modelLoading)
+                appendLine("Status: " + modelStatus)
+                appendLine("Last exception:")
+                appendLine(if (lastErrorDetails.isBlank()) "No captured exception" else lastErrorDetails)
+            }
+            AlertDialog(
+                onDismissRequest = { showDiagnosticReport = false },
+                title = { Text("گزارشگر حرفه‌ای خطا") },
+                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("گزارش فنی را کپی کن و برای بررسی بفرست.")
+                    Text(report, fontSize = 10.sp, color = Muted, maxLines = 14, overflow = TextOverflow.Ellipsis)
+                } },
+                confirmButton = { TextButton(onClick = {
+                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("Qwen diagnostic report", report))
+                    Toast.makeText(context, "گزارش کپی شد", Toast.LENGTH_LONG).show()
+                }) { Text("کپی گزارش") } },
+                dismissButton = { TextButton(onClick = { showDiagnosticReport = false }) { Text("بستن") } }
+            )
+        }
+
         Scaffold(
             containerColor = Night,
             topBar = {
@@ -195,6 +255,9 @@ private fun QwenOfflineStudio() {
                         }
                     },
                     actions = {
+                        IconButton(onClick = { showDiagnosticReport = true }) {
+                            Icon(Icons.Default.BugReport, contentDescription = "گزارش خطا", tint = if (lastErrorDetails.isBlank()) Cyan else Color(0xFFFF8B8B))
+                        }
                         IconButton(onClick = { profile = DeviceProfiler.read(context); screen = StudioScreen.DEVICE }) {
                             Icon(Icons.Default.Memory, contentDescription = "Device diagnostics", tint = Cyan)
                         }
@@ -258,6 +321,7 @@ private fun QwenOfflineStudio() {
                                     modelStatus = result.message
                                 } catch (error: Throwable) {
                                     modelReady = false
+                                    lastErrorDetails = error.stackTraceToString()
                                     modelStatus = "بارگذاری ناموفق: ${error.message ?: error.javaClass.simpleName}"
                                 } finally {
                                     modelLoading = false
@@ -327,11 +391,27 @@ private fun QwenOfflineStudio() {
                     onColor = { selectedColor = it }, onWidth = { brushWidth = it },
                     onActive = { activePoints = it },
                     onFinishStroke = { points ->
-                        if (points.size > 1) strokes = strokes + BoardStroke(points, selectedColor, brushWidth)
+                        if (points.size > 1) {
+                            boardHistory.record(strokes)
+                            strokes = strokes + BoardStroke(points, selectedColor, brushWidth)
+                        }
                         activePoints = emptyList()
                     },
-                    onUndo = { if (strokes.isNotEmpty()) strokes = strokes.dropLast(1) },
-                    onClear = { strokes = emptyList(); activePoints = emptyList() },
+                    onUndo = {
+                        boardHistory.undo(strokes)?.let { strokes = it }
+                    },
+                    onRedo = {
+                        boardHistory.redo(strokes)?.let { strokes = it }
+                    },
+                    canUndo = boardHistory.canUndo,
+                    canRedo = boardHistory.canRedo,
+                    onClear = {
+                        if (strokes.isNotEmpty()) {
+                            boardHistory.record(strokes)
+                            strokes = emptyList()
+                        }
+                        activePoints = emptyList()
+                    },
                     animationPlaying = animationPlaying,
                     onPlay = { animationPlaying = !animationPlaying },
                     workspaceName = workspaceName,
@@ -571,6 +651,9 @@ private fun StudioScreenContent(
     onActive: (List<Offset>) -> Unit,
     onFinishStroke: (List<Offset>) -> Unit,
     onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    canUndo: Boolean,
+    canRedo: Boolean,
     onClear: () -> Unit,
     animationPlaying: Boolean,
     onPlay: () -> Unit,
@@ -588,7 +671,7 @@ private fun StudioScreenContent(
         when (selectedTab) {
             StudioTab.BOARD -> BoardStudio(
                 strokes, activePoints, selectedColor, brushWidth,
-                onColor, onWidth, onActive, onFinishStroke, onUndo, onClear
+                onColor, onWidth, onActive, onFinishStroke, onUndo, onRedo, canUndo, canRedo, onClear
             )
             StudioTab.MOTION -> AnimationStudio(animationPlaying, onPlay)
             StudioTab.PROJECTS -> ProjectStudio(workspaceName, onWorkspace, projectNote, onProjectNote)
@@ -600,7 +683,8 @@ private fun StudioScreenContent(
 private fun BoardStudio(
     strokes: List<BoardStroke>, activePoints: List<Offset>, selectedColor: Color, brushWidth: Float,
     onColor: (Color) -> Unit, onWidth: (Float) -> Unit,
-    onActive: (List<Offset>) -> Unit, onFinishStroke: (List<Offset>) -> Unit, onUndo: () -> Unit, onClear: () -> Unit
+    onActive: (List<Offset>) -> Unit, onFinishStroke: (List<Offset>) -> Unit,
+    onUndo: () -> Unit, onRedo: () -> Unit, canUndo: Boolean, canRedo: Boolean, onClear: () -> Unit
 ) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -608,8 +692,9 @@ private fun BoardStudio(
                 Text("تختهٔ هوشمند", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text("بوم محلی · آمادهٔ اتصال به تحلیل Qwen", color = Muted, fontSize = 10.sp)
             }
-            IconButton(onClick = onUndo, enabled = strokes.isNotEmpty()) { Icon(Icons.Default.Undo, "Undo", tint = if (strokes.isNotEmpty()) Color.White else Muted) }
-            IconButton(onClick = onClear) { Icon(Icons.Default.DeleteOutline, "Clear", tint = Muted) }
+            IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Default.Undo, "بازگردانی", tint = if (canUndo) Color.White else Muted) }
+            IconButton(onClick = onRedo, enabled = canRedo) { Icon(Icons.Default.Redo, "انجام دوباره", tint = if (canRedo) Cyan else Muted) }
+            IconButton(onClick = onClear, enabled = strokes.isNotEmpty()) { Icon(Icons.Default.DeleteOutline, "پاک‌کردن تخته", tint = Muted) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             listOf(Color(0xFF6D63E8), Color(0xFF55D8E8), Color(0xFFFFB86B), Color(0xFFFF6B8A), Color.White).forEach { color ->

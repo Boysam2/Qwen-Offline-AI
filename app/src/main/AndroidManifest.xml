@@ -2,6 +2,8 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <application
         android:allowBackup="false"
+        android:icon="@drawable/ic_qwen_launcher"
+        android:roundIcon="@drawable/ic_qwen_launcher"
         android:label="Qwen Offline AI"
         android:supportsRtl="true"
         android:theme="@style/Theme.QwenOffline">
