@@ -330,7 +330,11 @@ private fun QwenOfflineStudio() {
                     onColor = { selectedColor = it }, onWidth = { brushWidth = it },
                     onActive = { activePoints = it },
                     onFinishStroke = { points ->
-                        if (points.size > 1) strokes = strokes + BoardStroke(points, selectedColor, brushWidth)
+                        if (points.size > 1) {
+                            undoHistory = (undoHistory + listOf(strokes)).takeLast(40)
+                            strokes = strokes + BoardStroke(points, selectedColor, brushWidth)
+                            redoHistory = emptyList()
+                        }
                         activePoints = emptyList()
                     },
                     onUndo = {
