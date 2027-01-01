@@ -32,6 +32,7 @@ class LlamaCppModelEngine(context: Context) {
 
     suspend fun load(uri: Uri, tuning: EffectiveTuning): EngineResult = withContext(Dispatchers.IO) {
         unloadInternal()
+        validateGgufHeader(uri)
         val opened = appContext.contentResolver.openFileDescriptor(uri, "r")
             ?: throw IOException("اندروید نتوانست فایل مدل را باز کند.")
         if (opened.statSize == 0L) {
@@ -113,6 +114,23 @@ class LlamaCppModelEngine(context: Context) {
         retainedDescriptor = null
     }
 
+    private fun validateGgufHeader(uri: Uri) {
+        val input = appContext.contentResolver.openInputStream(uri)
+            ?: throw IOException("اندروید نتوانست محتوای فایل مدل را بخواند.")
+        input.use { stream ->
+            val magic = ByteArray(4)
+            var offset = 0
+            while (offset < magic.size) {
+                val count = stream.read(magic, offset, magic.size - offset)
+                if (count < 0) throw IOException("فایل مدل ناقص است؛ سربرگ GGUF خوانده نشد.")
+                offset += count
+            }
+            if (magic[0] != 0x47.toByte() || magic[1] != 0x47.toByte() ||
+                magic[2] != 0x55.toByte() || magic[3] != 0x46.toByte()) {
+                throw IOException("فایل انتخاب‌شده GGUF معتبر نیست. فایل اصلی مدل با پسوند .gguf را انتخاب کن؛ فایل ZIP یا فایل ناقص قابل بارگذاری نیست.")
+            }
+        }
+    }
     private fun importToPrivateStorage(uri: Uri, knownSize: Long): String {
         val directory = File(appContext.filesDir, "models").apply { mkdirs() }
         val available = StatFs(directory.absolutePath).availableBytes
